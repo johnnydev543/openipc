@@ -1,0 +1,124 @@
+diff --git a/src/core/rec_pool.c b/src/core/rec_pool.c
+index c3fd1c5..2d28bae 100644
+--- a/src/core/rec_pool.c
++++ b/src/core/rec_pool.c
+@@ -1599,6 +1599,53 @@ int rec_pool_save(rec_pool_t *p)
+ 
+ /* ---- the writer ------------------------------------------------------------------ */
+ 
++/* Chunks a write failed on with EIO (a bad sector): passed over, or the
++ * chunk just given up is the next one picked, its failure takes the target
++ * offline, and after the remount it is picked again, for ever. Kept outside
++ * the pool, which a remount sets up anew, and only in RAM: after a restart
++ * each is tried once more. */
++#define SHUN_MAX 64
++static pthread_mutex_t g_shun_mu = PTHREAD_MUTEX_INITIALIZER;
++static struct { uint64_t pool; uint32_t idx; } g_shun[SHUN_MAX];
++static unsigned g_shun_n;
++
++static int shunned(const rec_pool_t *p, uint32_t idx)
++{
++    int yes = 0;
++    pthread_mutex_lock(&g_shun_mu);
++    for (unsigned i = 0; i < g_shun_n && i < SHUN_MAX && !yes; ++i)
++        yes = g_shun[i].pool == p->pool_id && g_shun[i].idx == idx;
++    pthread_mutex_unlock(&g_shun_mu);
++    return yes;
++}
++
++static void shun(const rec_pool_t *p, uint32_t idx, int err)
++{
++    if (err != EIO || shunned(p, idx)) return;
++    pthread_mutex_lock(&g_shun_mu);
++    g_shun[g_shun_n % SHUN_MAX].pool = p->pool_id;
++    g_shun[g_shun_n % SHUN_MAX].idx = idx;
++    /* Past SHUN_MAX the oldest make room, the count staying in range. */
++    if (++g_shun_n == 2 * SHUN_MAX) g_shun_n = SHUN_MAX;
++    pthread_mutex_unlock(&g_shun_mu);
++    rec_note("chunk %u: I/O error, passed over from now on", idx);
++}
++
++/* Nothing but shunned chunks left: the disk failed, not a sector of it. */
++static int unshun(const rec_pool_t *p)
++{
++    int had = 0;
++    pthread_mutex_lock(&g_shun_mu);
++    for (unsigned i = 0; i < g_shun_n && i < SHUN_MAX; ++i)
++        if (g_shun[i].pool == p->pool_id) {
++            g_shun[i].pool = 0;
++            g_shun[i].idx = UINT32_MAX;
++            had = 1;
++        }
++    pthread_mutex_unlock(&g_shun_mu);
++    return had;
++}
++
+ /* The oldest closed chunk (under mu) of the cameras `cams` (bit c for
+  * camera c + 1; 0 any) and stream `stream` (-1 any); -1 none. */
+ static int64_t oldest_of(const rec_pool_t *p, uint64_t cams, int stream)
+@@ -1607,7 +1654,7 @@ static int64_t oldest_of(const rec_pool_t *p, uint64_t cams, int stream)
+     for (uint32_t i = 0; i < p->n; ++i) {
+         const rec_chunk_t *c = &p->tab[i];
+         if (!p->known[i] || c->state != RC_CLOSED || (stream >= 0 && c->stream != stream) ||
+-            (cams && (c->cam < 1 || c->cam > REC_CAMS || !(cams >> (c->cam - 1) & 1))))
++            (cams && (c->cam < 1 || c->cam > REC_CAMS || !(cams >> (c->cam - 1) & 1))) || shunned(p, i))
+             continue;
+         if (oldest < 0 || c->start_us < p->tab[oldest].start_us) oldest = i;
+     }
+@@ -1658,7 +1705,7 @@ static int64_t pick_chunk(rec_pool_t *p, int cam, int stream)
+         if (own >= 0 && quota_used(p, q, stream) + p->chunk_bytes > q->bytes[stream]) return own;
+     }
+     for (uint32_t i = 0; i < p->n; ++i)
+-        if (p->known[i] && p->tab[i].state == RC_FREE) return i;
++        if (p->known[i] && p->tab[i].state == RC_FREE && !shunned(p, i)) return i;
+     if (p->cfg.stop_when_full) return -1;
+     if (p->cfg.sub_share) {
+         uint32_t kind[REC_STREAMS] = { 0 }, usable = 0;
+@@ -1704,6 +1751,7 @@ static int chunk_open(rec_pool_t *p, rec_wstream_t *w, int cam, int stream, int6
+ {
+     pthread_mutex_lock(&p->mu);
+     int64_t idx = pick_chunk(p, cam + 1, stream);
++    if (idx < 0 && unshun(p)) idx = pick_chunk(p, cam + 1, stream);
+     if (idx < 0) {
+         /* Full, or no chunk ready yet (being made, or not read back by
+          * the rebuild yet): only the first is "disk full". */
+@@ -1764,6 +1812,7 @@ static int chunk_open(rec_pool_t *p, rec_wstream_t *w, int cam, int stream, int6
+     rec_vgch_build(b.p, p->pool_id, &r, NULL);
+     w->hw = 0;
+     if (ws_write(p, w, fd, b.p, b.len, 0) < 0) {
++        shun(p, (uint32_t)idx, errno);
+         close(fd);
+         goto fail;
+     }
+@@ -1925,6 +1974,7 @@ static void frag_finish(rec_pool_t *p, rec_wstream_t *w, int64_t next_p)
+     put_be32(mb + msz, 8 + data_len);
+     memcpy(mb + msz + 4, "mdat", 4);
+     int bad = ws_write(p, w, w->fd, ph, sizeof ph, w->frag_at) < 0 || ws_write(p, w, w->fd, mb, msz + 8, moof_at) < 0;
++    if (bad) shun(p, w->idx, errno);
+     free(s);
+     free(ms);
+     free(as);
+@@ -1978,6 +2028,7 @@ static void chunk_close(rec_pool_t *p, rec_wstream_t *w)
+     while (nev && r.bytes + z + 8 > p->chunk_bytes) z = rec_vgix_size(w->nfrag, --nev);
+     uint8_t *ix = malloc(z + 8);
+     int bad = !ix || r.bytes + z + 8 > p->chunk_bytes;
++    errno = 0;
+     if (!bad) {
+         pthread_mutex_lock(&p->mu);         /* the events' durations change under mu */
+         rec_vgix_build(ix, p->pool_id, r.use, w->frags, w->nfrag, w->ev, nev);
+@@ -1992,6 +2043,7 @@ static void chunk_close(rec_pool_t *p, rec_wstream_t *w)
+     if (nev) r.flags |= RCF_EVENTS;
+     if (!bad) bad = vgch_write_b(p, w->fd, &r) < 0;
+     if (!bad) bad = io_sync(p, w->fd) < 0;
++    if (bad) shun(p, r.no, errno);
+     if (!bad) drop_written(w->fd, 0);
+     close(w->fd);
+     w->fd = -1;
+@@ -2265,6 +2317,7 @@ void rec_pool_put(rec_pool_t *p, const rec_au_t *au)
+         w->cap_smp = cap;
+     }
+     if (ws_prep(p, w, w->fd, w->cursor, au->len, au->blk != NULL) < 0 || write_au(p, w->fd, au, w->cursor) < 0) {
++        shun(p, w->idx, errno);
+         rec_note("CAM%d: writing chunk %u failed: %s", au->cam + 1, w->idx, strerror(errno));
+         w->frag_open = 0;
+         w->cursor = w->frag_at;

@@ -1,0 +1,25 @@
+--- a/kernel/gpio_i2c/hi3521a/gpio_i2c.c
++++ b/kernel/gpio_i2c/hi3521a/gpio_i2c.c
+@@ -11,7 +11,6 @@
+ #include <linux/mutex.h>
+ 
+ #include <asm/uaccess.h>
+-#include <asm/system.h>
+ #include <asm/io.h>
+ 
+ #include "gpio_i2c.h" 
+--- a/kernel/hi3521dv100.kbuild
++++ b/kernel/hi3521dv100.kbuild
+@@ -93,6 +93,12 @@
+ obj-m += $(PREFIX)sys_config.o
+ 
++# The bit-banged I2C bus of a DVR's analog decoder (the Hi3521A's driver:
++# the same pins, GPIO12_6 and GPIO12_7).
++CFLAGS_gpio_i2c.o := -I$(src)/gpio_i2c/hi3521a
++$(PREFIX)gpioi2c-objs := gpio_i2c/hi3521a/gpio_i2c.o
++obj-m += $(PREFIX)gpioi2c.o
++
+ # --- Watchdog (vendor module name: wdt.ko) ---
+ $(PREFIX)wdt-objs := wdt/hi3521dv100/hi_wdt.o
+ obj-m += $(PREFIX)wdt.o
+ 
