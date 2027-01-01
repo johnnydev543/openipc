@@ -1,3 +1,10 @@
+> [!IMPORTANT]
+> **Unofficial fork for one recorder: an iCatch DVR with the HiSilicon Hi3520DV400 and SPI NAND.**
+> It keeps the vendor's U-Boot. Building, the serial console, flashing and what has not been tested are in
+> **[contrib/icatch-hi3520dv400](contrib/icatch-hi3520dv400/README.md)**.
+> Do not flash it on another board. Please report problems with it here, not to OpenIPC.
+> Everything below is OpenIPC's own README.
+
 ![OpenIPC logo][logo]
 
 ## Alternative open firmware for your IP camera
