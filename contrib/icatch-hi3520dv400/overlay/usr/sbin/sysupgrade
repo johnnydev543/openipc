@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "$(basename "$0"): not on this board; new firmware is installed from a USB stick by U-Boot" >&2
+exit 1

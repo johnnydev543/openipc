@@ -1,0 +1,4 @@
+# Images (they hold the vendor's device tree) and serial logs.
+out/
+.DS_Store
+__pycache__/

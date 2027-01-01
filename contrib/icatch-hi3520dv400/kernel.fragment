@@ -1,0 +1,28 @@
+# The vendor's U-Boot passes "mem=125m" and rootfstype=cramfs; OpenIPC's scripts
+# understand only "mem=125M". A fixed command line also makes every partition
+# but the last read-only in the kernel: U-Boot, the vendor's kernel, rootfs,
+# oem and settings cannot be written from this system.
+CONFIG_CMDLINE="mem=125M console=ttyAMA0,115200 root=/dev/ram0 rootfstype=squashfs ramdisk_size=16384 ro init=/init mtdparts=hinand:5M(boot)ro,11M(pci)ro,16M(config)ro,16M(rootfs)ro,16M(oem)ro,64M(nand)"
+CONFIG_CMDLINE_FORCE=y
+# CONFIG_CMDLINE_FROM_BOOTLOADER is not set
+# The data partition is the vendor's yaffs2.
+CONFIG_YAFFS_FS=y
+CONFIG_YAFFS_YAFFS2=y
+CONFIG_YAFFS_AUTO_YAFFS2=y
+CONFIG_YAFFS_XATTR=y
+# No splitting of a partition called "rootfs" or "firmware".
+# CONFIG_MTD_SPLIT_SQUASHFS_ROOT is not set
+# CONFIG_MTD_SPLIT_FIRMWARE is not set
+# CONFIG_MTD_SPLIT_LAYOUT is not set
+# CONFIG_MTD_SPLIT is not set
+# The battery-backed clock: cameras' networks often have no NTP. The vendor
+# drives it with a module of its own, so its device tree has the node disabled
+# (pack.py enables it).
+CONFIG_RTC_CLASS=y
+CONFIG_RTC_HCTOSYS=y
+CONFIG_RTC_SYSTOHC=y
+CONFIG_RTC_HCTOSYS_DEVICE="rtc0"
+CONFIG_RTC_INTF_SYSFS=y
+CONFIG_RTC_INTF_PROC=y
+CONFIG_RTC_INTF_DEV=y
+CONFIG_RTC_DRV_HIBVT=y

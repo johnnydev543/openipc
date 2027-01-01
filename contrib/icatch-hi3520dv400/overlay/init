@@ -1,0 +1,16 @@
+#!/bin/sh
+# Root is a squashfs in RAM, as the vendor's U-Boot loads it. Writes go to a
+# tmpfs; what must survive a reboot is /etc, kept on the data partition
+# (S03data). Unlike OpenIPC's own init, nothing here erases or formats flash.
+mount -t proc proc /proc
+grep -q ' /dev ' /proc/mounts || mount -t devtmpfs devtmpfs /dev
+if mount -t tmpfs -o size=24M tmpfs /overlay; then
+	mkdir -p /overlay/root /overlay/work
+	if mount -t overlay overlay -o lowerdir=/,upperdir=/overlay/root,workdir=/overlay/work /mnt; then
+		cd /mnt && pivot_root . rom
+		mount --move /rom/proc /proc
+		mount --move /rom/dev /dev
+		mount --move /rom/overlay /overlay
+	fi
+fi
+exec /sbin/init </dev/console >/dev/console 2>&1

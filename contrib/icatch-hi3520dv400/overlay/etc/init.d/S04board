@@ -1,0 +1,36 @@
+#!/bin/sh
+# What the vendor's /z/run does to this board's pins, and what the recorder
+# already is on the network: its MAC (so its DHCP lease).
+
+case "$1" in
+start)
+	# Pin states, pads and the memory controller's priorities from the vendor's
+	# device tree, as its load script asks for them, then the board's own pins
+	# on top in the vendor's order.
+	insmod /lib/modules/$(uname -r)/hisilicon/open_sys_config.ko mode=sck
+	while read -r reg val; do
+		devmem "$reg" 32 "$val"
+	done <<-R
+		0x120f00f8 1
+		0x120f00fc 1
+		0x120f00d4 0
+		0x120f00e0 0
+		0x120f00e4 0
+		0x120f0134 2
+	R
+	# 0x120f0134: Ethernet as MII. Without it there is no network.
+	# 0x120f00e0 and e4: GPIO12_6 and _7, the analog decoder's bus.
+	insmod /lib/modules/$(uname -r)/hisilicon/open_gpioi2c.ko
+
+	n=$(sed -n 's/^mtd\([0-9]*\):.*"config"$/\1/p' /proc/mtd)
+	mkdir -p /tmp/zconf
+	if [ -n "$n" ] && mount -t yaffs2 -o ro /dev/mtdblock$n /tmp/zconf; then
+		mac=$(head -c 17 /tmp/zconf/mac 2>/dev/null)
+		if [ -n "$mac" ] && ! grep -q '^ethaddr=' /etc/openipc.env; then
+			fw_setenv ethaddr "$mac"
+		fi
+		umount /tmp/zconf
+	fi
+	rmdir /tmp/zconf
+	;;
+esac

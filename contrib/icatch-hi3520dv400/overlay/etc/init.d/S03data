@@ -1,0 +1,29 @@
+#!/bin/sh
+# The vendor's /zlog (yaffs2, the "nand" partition) is the only writable flash.
+# Everything of ours is under /zlog/openipc; the vendor's files are left alone,
+# so its firmware still finds them after going back.
+D=/zlog/openipc
+case "$1" in
+start)
+	mkdir -p /zlog
+	n=$(sed -n 's/^mtd\([0-9]*\):.*"nand"$/\1/p' /proc/mtd)
+	if [ -z "$n" ] || ! mount -t yaffs2 -o noatime /dev/mtdblock$n /zlog; then
+		echo "data partition not mounted: settings are lost at a reboot"
+		exit 0
+	fi
+	new=$(cat /rom/etc/icatch-build)
+	if [ "$(cat $D/build 2>/dev/null)" != "$new" ]; then
+		# First boot of this build: the image's files over an older copy,
+		# except what belongs to this recorder.
+		mkdir -p $D/etc $D/keep
+		for f in shadow passwd TZ timezone hostname network dropbear vigil.yaml vigil.users.yaml vigil.key openipc.env; do
+			[ -e $D/etc/$f ] && cp -a $D/etc/$f $D/keep/
+		done
+		cp -a /rom/etc/. $D/etc/ && cp -a $D/keep/. $D/etc/ && rm -rf $D/keep && sync && echo "$new" > $D/build
+	fi
+	[ -s $D/etc/inittab ] && mount --bind $D/etc /etc
+	;;
+stop)
+	sync
+	;;
+esac

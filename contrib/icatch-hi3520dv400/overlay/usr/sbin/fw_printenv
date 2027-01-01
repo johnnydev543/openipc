@@ -1,0 +1,19 @@
+#!/bin/sh
+# No U-Boot environment here: the vendor's is never read or written. The values
+# OpenIPC's scripts ask for are in /etc/openipc.env.
+n=
+[ "$1" = -n ] && { n=1; shift; }
+[ $# -eq 0 ] && exec cat /etc/openipc.env
+rc=0
+for k; do
+	l=$(grep "^$k=" /etc/openipc.env | tail -n 1)
+	if [ -z "$l" ]; then
+		echo "## Error: \"$k\" not defined" >&2
+		rc=1
+	elif [ -n "$n" ]; then
+		echo "${l#*=}"
+	else
+		echo "$l"
+	fi
+done
+exit $rc

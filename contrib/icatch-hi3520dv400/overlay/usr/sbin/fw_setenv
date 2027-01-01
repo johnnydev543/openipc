@@ -1,0 +1,15 @@
+#!/bin/sh
+# Writes /etc/openipc.env, never the flash. The memory split and the boot
+# command belong to the kernel's fixed command line and U-Boot: refused.
+k=$1
+shift
+case "$k" in
+'' | *[!A-Za-z0-9_]* | osmem | totalmem | bootargs | bootcmd | vigil_split)
+	echo "fw_setenv: \"$k\" is fixed on this board" >&2
+	exit 1
+	;;
+esac
+t=/etc/openipc.env.$$
+grep -v "^$k=" /etc/openipc.env > $t
+[ $# -gt 0 ] && echo "$k=$*" >> $t
+mv $t /etc/openipc.env
