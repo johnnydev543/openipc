@@ -1,0 +1,110 @@
+diff --git a/src/sys/mgmt_models.c b/src/sys/mgmt_models.c
+index 1442dba..f7959e6 100644
+--- a/src/sys/mgmt_models.c
++++ b/src/sys/mgmt_models.c
+@@ -132,13 +132,12 @@ static int tmp_file(const char *name, char *rel, size_t cap)
+ 
+ /* Run argv to its end, its output into `log`; `tick` every 100 ms. Stopped
+  * when vigild stops, and by Cancel when `cancellable` (the download's, not
+- * a check's). `keep`: an fd the child inherits (curl's output), made
+- * close-on-exec once it has. Its exit status; -2 when stopped (killed);
++ * a check's). `keep`: a file the child has as its descriptor 3 (curl's
++ * output), -1 none. Its exit status; -2 when stopped (killed);
+  * -1 when it could not start. */
+ static int watch(const char *const *argv, const char *log, int cancellable, int keep, void (*tick)(void))
+ {
+-    pid_t pid = sys_ops()->spawn(argv, log);
+-    if (keep >= 0) fcntl(keep, F_SETFD, FD_CLOEXEC);
++    pid_t pid = keep >= 0 ? sys_ops()->spawn_fd(argv, log, keep) : sys_ops()->spawn(argv, log);
+     if (pid < 0) return -1;
+     int status = 0, killed = 0;
+     for (;;) {
+@@ -671,15 +670,14 @@ static void *download_main(void *arg)
+             break;
+         }
+         if (fd_size(fd) < f->size) {
+-            /* curl writes into the file opened here (its fd, inherited),
++            /* curl writes into the file opened here (its descriptor 3),
+              * not to a name in the directory it would follow; -C - takes
+              * the size it has */
+-            char maxs[24], out[40];
++            char maxs[24];
+             snprintf(maxs, sizeof maxs, "%llu", f->size);
+-            snprintf(out, sizeof out, "/proc/self/fd/%d", fd);
+             const char *argv[] = { "curl", "-s", "-S", "-f", "-L", "--proto", protos(), "--proto-redir", "=https",
+                                    "--max-filesize", maxs, "-C", "-", "--connect-timeout", "30", "--speed-limit",
+-                                   "1024", "--speed-time", "60", "-m", "1800", "-o", out, f->url, NULL };
++                                   "1024", "--speed-time", "60", "-m", "1800", "-o", "/proc/self/fd/3", f->url, NULL };
+             g_fd = fd;
+             int rc = watch(argv, log, 1, fd, progress_tick);
+             g_fd = -1;
+diff --git a/src/sys/sys.c b/src/sys/sys.c
+index c7a94a7..c2081c6 100644
+--- a/src/sys/sys.c
++++ b/src/sys/sys.c
+@@ -251,6 +251,22 @@ static long long mono_ms(void)
+     return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+ }
+ 
++/* What vigild has open stays with vigild. Not every open here, nor those of
++ * the SoC's libraries, asks for close-on-exec, and a daemon started through
++ * its init script lives on: the ntpd restarted for a new server kept the
++ * connections to the cameras, which then refused the next vigild (RTSP 453:
++ * their sessions still taken), the recordings and the decoder's devices. */
++static void keep_fds(void)
++{
++    DIR *d = opendir("/proc/self/fd");
++    if (!d) return;
++    for (struct dirent *e; (e = readdir(d));) {
++        int fd = atoi(e->d_name), fl;
++        if (fd > 2 && (fl = fcntl(fd, F_GETFD)) >= 0 && !(fl & FD_CLOEXEC)) fcntl(fd, F_SETFD, fl | FD_CLOEXEC);
++    }
++    closedir(d);
++}
++
+ /* posix_spawn rather than fork: vigild has many threads, and the child
+  * of a fork may only call async-signal-safe functions before exec. */
+ static __thread const int *t_cancel;
+@@ -298,6 +314,7 @@ static int real_run(const char *const *argv, const char *input, int timeout_s, c
+     posix_spawnattr_setflags(&at, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETPGROUP);
+     posix_spawnattr_setpgroup(&at, 0);
+     pid_t pid;
++    keep_fds();
+     int rc = posix_spawn(&pid, prog, &fa, &at, (char *const *)argv, environ);
+     posix_spawn_file_actions_destroy(&fa);
+     posix_spawnattr_destroy(&at);
+@@ -525,6 +542,7 @@ static pid_t real_spawn_fd(const char *const *argv, const char *log, int give)
+     posix_spawnattr_setpgroup(&at, 0);
+ #endif
+     pid_t pid;
++    keep_fds();
+     int rc = posix_spawn(&pid, prog, &fa, &at, (char *const *)argv, environ);
+     posix_spawn_file_actions_destroy(&fa);
+     posix_spawnattr_destroy(&at);
+diff --git a/tests/test_sys.c b/tests/test_sys.c
+index d5e252c..8878e17 100644
+--- a/tests/test_sys.c
++++ b/tests/test_sys.c
+@@ -1,6 +1,7 @@
+ /* SPDX-License-Identifier: GPL-3.0-or-later */
+ /* test_sys.c — src/sys on a fake system (sys_fake.h): one function per
+  * area, each in its own test_sys_<area>.c. */
++#include <fcntl.h>
+ #include <pthread.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -84,6 +85,14 @@ void test_sys_seams(void)
+           "real run: %s", out);
+     const char *argv[] = { "cat", NULL };
+     CHECK(sys_ops()->run(argv, "in put", 5, out, sizeof out) == 0 && !strcmp(out, "in put"), "stdin: %s", out);
++    {
++        /* a descriptor open without close-on-exec stays out of the child */
++        int fd = open("/dev/null", O_RDONLY);
++        char see[64];
++        snprintf(see, sizeof see, "test -e /proc/$$/fd/%d", fd);
++        CHECK(fd > 2 && sys_run(out, sizeof out, 5, "sh", "-c", see, NULL) == 1, "what vigild has open is not the child's");
++        close(fd);
++    }
+     CHECK(sys_run(out, sizeof out, 1, "sleep", "5", NULL) == 124, "timeout: 124");
+     /* A worker's stop flag: the program killed soon after it is set, and
+      * none started while it is. */

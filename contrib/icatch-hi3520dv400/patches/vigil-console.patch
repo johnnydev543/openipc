@@ -1,0 +1,48 @@
+diff --git a/src/api/web/kvm.js b/src/api/web/kvm.js
+index fd7bdae..4a1de95 100644
+--- a/src/api/web/kvm.js
++++ b/src/api/web/kvm.js
+@@ -199,7 +199,8 @@ function mount(root) {
+         $('user').textContent = m.user;
+         state('live', 'live');
+         streamOk = !!m.stream;
+-        $('novideo').style.display = m.video === false && !streamOk ? '' : 'none';
++        // The note is on the page of its own (kvm.html) only.
++        if ($('novideo')) $('novideo').style.display = m.video === false && !streamOk ? '' : 'none';
+         if (srcSel) srcSel.style.display = streamOk ? '' : 'none';
+         if (wantVideo()) video(); else { stopVideo(); useStream = false; }
+         opts();
+diff --git a/src/platform/hisilicon/common/hi_zero_mpp.c b/src/platform/hisilicon/common/hi_zero_mpp.c
+index 0d829c3..dbf1da0 100644
+--- a/src/platform/hisilicon/common/hi_zero_mpp.c
++++ b/src/platform/hisilicon/common/hi_zero_mpp.c
+@@ -376,7 +376,12 @@ static int jpeg_setup(unsigned w, unsigned h)
+     g_j.blk = HI_MPI_VB_GetBlock(g_j.pool, g_j.size, NULL);
+     if (g_j.blk == VB_INVALID_HANDLE) return -1;
+     g_j.phys = HI_MPI_VB_Handle2PhysAddr(g_j.blk);
+-    g_j.map = HI_MPI_SYS_Mmap(g_j.phys, g_j.size);
++    /* Not HI_MPI_SYS_Mmap: it mmaps /dev/mem with the 32-bit off_t of the
++     * SDK's C library, which musl reads as 64 bits from the next words of
++     * the stack: on a Hi3520DV400 the picture went to 0x002a3000, and the
++     * encoder kept sending what the block held before. That board refuses
++     * this mapping too (EPERM): the caller then encodes in software. */
++    g_j.map = HI_MPI_SYS_MmapCache(g_j.phys, g_j.size);
+     g_j.row = malloc(w);
+     if (!g_j.phys || !g_j.map || !g_j.row) return -1;
+     VENC_CHN_ATTR_S a;
+@@ -419,7 +424,6 @@ int hal_zero_jpeg(const unsigned char *y, const unsigned char *u, const unsigned
+         }
+         g_j.quality = quality;
+     }
+-    /* The block is uncached: whole rows, written once each. */
+     for (unsigned r = 0; r < h; ++r) memcpy(g_j.map + (size_t)r * w, y + (size_t)r * ys, w);
+     unsigned char *c = g_j.map + (size_t)w * h;
+     for (unsigned r = 0; r < h / 2; ++r) {
+@@ -430,6 +434,7 @@ int hal_zero_jpeg(const unsigned char *y, const unsigned char *u, const unsigned
+         }
+         memcpy(c + (size_t)r * w, g_j.row, w);
+     }
++    if (HI_MPI_SYS_MflushCache(g_j.phys, g_j.map, g_j.size) != HI_SUCCESS) return -1;
+     VIDEO_FRAME_INFO_S f;
+     memset(&f, 0, sizeof f);
+     f.u32PoolId = (HI_U32)HI_MPI_VB_Handle2PoolId(g_j.blk);

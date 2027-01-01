@@ -122,16 +122,23 @@ Expect the vendor's firmware to ask to format a disk that was used here.
 | no RTC | the battery-backed clock is used |
 | SSH without a password | keys only |
 
-`patches/` has three changes to other projects:
+`patches/` has the changes to other projects:
 
 - `vigil-skip-bad-chunk.patch`: one bad sector no longer stops every camera's recording.
+- `vigil-console.patch`: the web Console showed noise and an old picture: the SDK's
+  library passes `mmap` a 32-bit offset, musl reads 64, and the picture was
+  written to a wrong physical address.
+- `vigil-child-fds.patch`: programs vigil starts no longer keep its files and
+  camera connections. After a change of the NTP server, cameras refused the next
+  vigil with RTSP 453.
 - `vigil-tp2830.patch`: the TP2830, and the capture pins of this board.
 - `opensdk-gpioi2c.patch`: the bit-banged I2C bus the TP2830 is on.
 
 ## State
 
 Seen on the recorder: boot from flash, HDMI, mouse, network, SATA, four H.265
-cameras (2560x1440 and 3200x1800) recorded to ext4 and played back in the browser.
+cameras (2560x1440 and 3200x1800) recorded to ext4 and played back in the browser,
+and the web Console, at 3 to 4 pictures a second (its JPEGs are made in software).
 
 Not seen:
 
