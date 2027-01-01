@@ -16,7 +16,7 @@ start)
 		# First boot of this build: the image's files over an older copy,
 		# except what belongs to this recorder.
 		mkdir -p $D/etc $D/keep
-		for f in shadow passwd TZ timezone hostname network dropbear vigil.yaml vigil.users.yaml vigil.key openipc.env; do
+		for f in shadow passwd TZ timezone hostname hosts ntp.conf network dropbear vigil.yaml vigil.users.yaml vigil.key openipc.env; do
 			[ -e $D/etc/$f ] && cp -a $D/etc/$f $D/keep/
 		done
 		cp -a /rom/etc/. $D/etc/ && cp -a $D/keep/. $D/etc/ && rm -rf $D/keep && sync && echo "$new" > $D/build
